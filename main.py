@@ -1,3 +1,5 @@
+import base64
+import html
 import os
 import re
 import smtplib
@@ -5,9 +7,14 @@ import time
 import requests
 from bs4 import BeautifulSoup
 from email.mime.text import MIMEText
+from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 HISTORY_FILE = "sent_ids.txt"
 MAX_HISTORY_COUNT = 1500  # 저장 파일이 무한정 커지지 않도록 최근 1,500건만 유지 (약 25KB 고정)
+FEED_URL = "https://bddc.badung.net/feed/update"
+FEED_TARGET = "추천알람"
+FEED_ICON = Path(__file__).with_name("feed-icon.png")
 
 # [설정] 뽐뿌
 PPOMPPU_URL = "https://m.ppomppu.co.kr/new/bbs_list.php?id=money&page="
@@ -46,6 +53,10 @@ def save_sent_ids(new_post_ids):
         for pid in truncated_ids:
             f.write(f"{pid}\n")
 
+def alert_subject(posts):
+    return f"[통합 알림] 신규 게시글 {len(posts)}건 감지"
+
+
 def send_email(posts):
     user = os.environ.get("MAIL_USER")
     password = os.environ.get("MAIL_PASS")
@@ -64,7 +75,7 @@ def send_email(posts):
     body += "</ul>"
 
     msg = MIMEText(body, "html", "utf-8")
-    msg["Subject"] = f"[통합 알림] 신규 게시글 {len(posts)}건 감지"
+    msg["Subject"] = alert_subject(posts)
     msg["From"] = user
     msg["To"] = target_mail
 
@@ -75,6 +86,66 @@ def send_email(posts):
         print("이메일 발송 성공!")
     except Exception as e:
         print(f"이메일 발송 실패: {e}")
+
+
+def markdown_text(text):
+    text = html.escape(" ".join(text.split()), quote=False)
+    return re.sub(r"([\\`*_\[\]~|])", r"\\\1", text)
+
+
+def feed_content(posts):
+    lines = [f"> **핵심 요약:** 신규 게시글 {len(posts)}건", "", "## 신규 인기글 및 새 글 목록", ""]
+    for post in posts:
+        if post["source"] == "ppomppu":
+            label = f"뽐뿌 재포 | 추천 {post['votes']}"
+        else:
+            label = f"디시 {post['board_name']}"
+        title = markdown_text(post["title"])
+        link = post["link"].strip()
+        try:
+            url = urlsplit(link)
+            if url.scheme in ("https", "http") and url.hostname:
+                escaped_link = quote(link, safe=":/%?&=+#@!$*,;~")
+                title = f"[{title}]({escaped_link})"
+        except ValueError:
+            pass
+        lines.append(f"- **{markdown_text(label)}** {title}")
+    return "\n".join(lines)
+
+
+def send_feed(posts):
+    try:
+        image_url = "data:image/png;base64," + base64.b64encode(FEED_ICON.read_bytes()).decode("ascii")
+    except OSError as e:
+        print(f"추천알람 피드 아이콘 읽기 실패: {e}")
+        return
+
+    for source, nickname in (("ppomppu", "뽐뿌"), ("dcinside", "디씨")):
+        source_posts = [post for post in posts if post["source"] == source]
+        if not source_posts:
+            continue
+        try:
+            response = requests.post(
+                FEED_URL,
+                params={"target": FEED_TARGET},
+                json={
+                    "target": FEED_TARGET,
+                    "nickname": nickname,
+                    "title": alert_subject(posts),
+                    "content": feed_content(source_posts),
+                    "image_url": image_url,
+                },
+                timeout=10,
+                allow_redirects=False,
+            )
+            response.raise_for_status()
+            if not 200 <= response.status_code < 300 or response.text.strip().upper() != "OK":
+                print(f"추천알람 피드 응답 미확인 ({nickname}, HTTP {response.status_code})")
+            else:
+                print(f"추천알람 피드 발송 성공 ({nickname})")
+        except requests.RequestException as e:
+            print(f"추천알람 피드 발송 실패 ({nickname}): {e}")
+
 
 def check_ppomppu(sent_ids):
     print("=== [1. 뽐뿌 재테크 포럼 탐색] ===")
@@ -226,6 +297,7 @@ def main():
         print(f"\n총 {len(new_alerts)}건 알림 발송 시작")
         send_email(new_alerts)
         save_sent_ids([p["id"] for p in new_alerts])
+        send_feed(new_alerts)
     else:
         print("\n새로운 알림 대상 없음")
 
