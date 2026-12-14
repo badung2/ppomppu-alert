@@ -45,6 +45,7 @@ class FeedTests(unittest.TestCase):
     @patch("main.requests.post")
     @patch("main.save_sent_ids")
     @patch("main.send_email")
+    @patch("main.SEND_EMAIL", True)
     def test_main_keeps_one_email_and_existing_history(self, mail, history, post):
         post.side_effect = requests.ConnectionError()
         with patch("main.load_sent_ids", return_value=set()), \
@@ -54,6 +55,21 @@ class FeedTests(unittest.TestCase):
         mail.assert_called_once_with([PPOMPPU, DC])
         history.assert_called_once_with(["ppomppu_1", "dc_0_2"])
         self.assertEqual(post.call_count, 2)
+
+    def test_channel_switches(self):
+        for email, feed in ((False, True), (True, False), (True, True), (False, False)):
+            with self.subTest(email=email, feed=feed), \
+                 patch("main.SEND_EMAIL", email), patch("main.SEND_FEED", feed), \
+                 patch("main.load_sent_ids", return_value=set()), \
+                 patch("main.check_ppomppu", return_value=[PPOMPPU]) as check, \
+                 patch("main.check_dcinside", return_value=[]), \
+                 patch("main.send_email") as mail, patch("main.send_feed") as publish, \
+                 patch("main.save_sent_ids") as history:
+                main.main()
+                self.assertEqual(mail.call_count, int(email))
+                self.assertEqual(publish.call_count, int(feed))
+                self.assertEqual(history.call_count, int(email or feed))
+                self.assertEqual(check.call_count, int(email or feed))
 
     @patch("main.requests.post")
     @patch("main.send_email")

@@ -10,6 +10,10 @@ from email.mime.text import MIMEText
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+# [설정] 알림 발송 (True: 켜기, False: 끄기)
+SEND_EMAIL = False
+SEND_FEED = True
+
 HISTORY_FILE = "sent_ids.txt"
 MAX_HISTORY_COUNT = 1500  # 저장 파일이 무한정 커지지 않도록 최근 1,500건만 유지 (약 25KB 고정)
 FEED_URL = "https://bddc.badung.net/feed/update"
@@ -285,6 +289,10 @@ def check_dcinside(sent_ids):
     return alerts
 
 def main():
+    if not (SEND_EMAIL or SEND_FEED):
+        print("메일과 피드 발송이 모두 꺼져 있습니다.")
+        return
+
     sent_ids = load_sent_ids()
     new_alerts = []
 
@@ -295,9 +303,11 @@ def main():
 
     if new_alerts:
         print(f"\n총 {len(new_alerts)}건 알림 발송 시작")
-        send_email(new_alerts)
+        if SEND_EMAIL:
+            send_email(new_alerts)
         save_sent_ids([p["id"] for p in new_alerts])
-        send_feed(new_alerts)
+        if SEND_FEED:
+            send_feed(new_alerts)
     else:
         print("\n새로운 알림 대상 없음")
 
